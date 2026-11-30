@@ -1,6 +1,6 @@
 # BRV32 — Single-Cycle RV32I RISC-V Microcontroller
 
-A complete, synthesisable single-cycle RV32I RISC-V SoC written in **Verilog-2001**. Integrates a CPU core with instruction and data memories, GPIO, UART, and Timer peripherals. Verified with both a SystemVerilog testbench (Icarus Verilog) and a Python CocoTB suite. 32/32 tests passing.
+A complete, synthesisable single-cycle RV32I RISC-V SoC written in **Verilog-2001**. Integrates a CPU core with instruction and data memories, GPIO, UART, and Timer peripherals. Verified with both a SystemVerilog testbench (Icarus Verilog) and a Python CocoTB suite. 32/32 testbench tests and 28/28 directed audit checks passing.
 
 ---
 
@@ -77,7 +77,14 @@ RISCV_RV32I_SingleCycle/
 │   ├── brv32_core.v        # CPU core (datapath + control)
 │   └── brv32_mcu.v         # SoC top-level (core + memories + peripherals)
 ├── tb/
-│   └── tb_brv32_mcu.v      # SystemVerilog testbench (Icarus -g2012)
+│   ├── tb_brv32_mcu.v      # SystemVerilog testbench (Icarus -g2012)
+│   ├── run_tests.sh        # Runs the testbench and the audit checks (used by CI)
+│   └── audit/
+│       ├── run_audit.py    # 28 directed spec-compliance checks (traps, CSRs, misalignment)
+│       ├── rv_asm.py       # Small Python assembler for the audit programs
+│       └── tb_audit.v      # Testbench that runs one audit program and dumps state
+├── .github/workflows/
+│   └── ci.yml              # CI: runs tb/run_tests.sh with Icarus Verilog
 ├── cocotb/
 │   ├── test_brv32_mcu.py   # CocoTB Python test suite
 │   └── Makefile
@@ -105,6 +112,17 @@ Minimum version: **Icarus Verilog 10** (Ubuntu 18.04 default). v12 also tested.
 
 > The RTL uses only Verilog-2001 constructs and is compatible with `-g2005` or `-g2012`.
 > The testbench (`tb_brv32_mcu.v`) uses SystemVerilog syntax and requires `-g2012`.
+
+### Directed audit checks (traps, CSRs, alignment)
+
+```bash
+bash tb/run_tests.sh              # testbench (32 tests) then audit (28 checks)
+cd tb/audit && python3 run_audit.py   # audit only
+```
+
+[`tb/audit/run_audit.py`](tb/audit/run_audit.py) assembles small programs, runs each on the core and checks the trap and CSR behaviour the RISC-V privileged spec requires. A 30 Nov 2026 audit found 15 of the 28 failing; all are fixed and the checks run in CI ([`ci.yml`](.github/workflows/ci.yml)).
+
+Fixed: `mret` decoded as illegal (a trap handler could never return); `mstatus.MPP` read 0 (now 11, M-only); no `misa` (now read-only `0x40000100`, RV32I); misaligned jump, branch and JALR targets did not trap (cause 0, `mtval` = target); misaligned loads and stores were silently wrong (now cause 4 and 6, `mtval` = address); the timer interrupt reported `mcause` 11 (now `0x80000007`); reserved encodings (LOAD funct3 3/6/7, STORE funct3 above 2, shift-immediate and register `funct7`, JALR funct3, SYSTEM funct3 4) and unimplemented or read-only-written CSRs now raise illegal instruction.
 
 ### CocoTB
 
@@ -190,6 +208,7 @@ The SoC top-level (`brv32_mcu.v`) decodes the upper address bits to route memory
 - UART baud rate is fixed at elaboration time (configured in `brv32_defines.vh`)
 - No DMA; peripheral access is polled or interrupt-driven
 - No formal verification; compliance tested via directed testbenches only
+- The `cocotb/Makefile` lists `.sv` file names but the RTL is `.v`, so the CocoTB flow needs its file list updating before it will run
 
 ---
 

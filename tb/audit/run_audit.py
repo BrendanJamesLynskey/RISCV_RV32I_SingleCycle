@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Directed audit tests for the BRV32P bug classes, run on the single-cycle core with Icarus.
 Usage: python3 run_audit.py   (from tb/audit; needs iverilog)"""
-import os, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rv_asm import Asm
 HERE = os.path.dirname(os.path.abspath(__file__)); RTL = os.path.join(HERE, '..', '..', 'rtl')
@@ -147,7 +147,11 @@ def run(name, a, irq_at, cycles, tmp):
     if not os.path.exists(vvp):
         subprocess.check_call(['iverilog', '-g2012', '-I', RTL, '-o', vvp] + src)
     args = ['vvp', vvp, '+hex=' + hx, '+cycles=%d' % cycles] + (['+irq_at=%d' % irq_at] if irq_at is not None else [])
-    out = subprocess.run(['systemd-run', '--user', '--scope', '-q', '-p', 'MemoryMax=4G'] + args, capture_output=True, text=True).stdout
+    out = ''
+    if shutil.which('systemd-run'):   # memory-capped scope on a workstation; absent or unusable in CI
+        out = subprocess.run(['systemd-run', '--user', '--scope', '-q', '-p', 'MemoryMax=4G'] + args, capture_output=True, text=True).stdout
+    if 'PC=' not in out:
+        out = subprocess.run(args, capture_output=True, text=True).stdout
     S = {}
     for l in out.splitlines():
         if l.startswith('R') and '=' in l and l[1].isdigit(): k, v = l.split('='); S[k] = int(v, 16) if 'x' not in v else 0xDEADBEEF

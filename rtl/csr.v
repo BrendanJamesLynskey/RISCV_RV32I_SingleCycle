@@ -21,7 +21,10 @@ module csr (
   input         ext_irq,
   input         timer_irq,
   input         instr_retired,
-  output        irq_pending
+  output        irq_pending,
+  output [31:0] irq_cause,
+  output        csr_addr_ok,    // address names an implemented CSR
+  output        csr_addr_ro     // address is in the read-only space (csr[11:10] == 2'b11)
 );
   reg [31:0] mstatus, mie, mtvec, mscratch, mepc, mcause, mtval;
   reg [63:0] mcycle, minstret;
@@ -32,12 +35,26 @@ module csr (
 
   wire [31:0] mip    = {20'b0, ext_irq, 3'b0, timer_irq, 7'b0};
   assign irq_pending = mstatus[3] & |(mip & mie);
+  // external (11) is taken before timer (7)
+  assign irq_cause   = (mip[11] & mie[11]) ? {1'b1, 31'd11} : {1'b1, 31'd7};
+
+  // MPP is hardwired to M (2'b11): the core has no other privilege mode
+  wire [31:0] mstatus_rd = mstatus | 32'h0000_1800;
+
+  assign csr_addr_ro = (csr_addr[11:10] == 2'b11);
+  assign csr_addr_ok =
+      csr_addr == `CSR_MSTATUS  || csr_addr == `CSR_MISA     || csr_addr == `CSR_MIE     ||
+      csr_addr == `CSR_MTVEC    || csr_addr == `CSR_MSCRATCH || csr_addr == `CSR_MEPC    ||
+      csr_addr == `CSR_MCAUSE   || csr_addr == `CSR_MTVAL    || csr_addr == `CSR_MIP     ||
+      csr_addr == `CSR_MCYCLE   || csr_addr == `CSR_MINSTRET || csr_addr == `CSR_MVENDORID ||
+      csr_addr == `CSR_MARCHID  || csr_addr == `CSR_MHARTID;
 
   // CSR read (combinational)
   always @(*) begin
     csr_rdata = 32'b0;
     case (csr_addr)
-      `CSR_MSTATUS:   csr_rdata = mstatus;
+      `CSR_MSTATUS:   csr_rdata = mstatus_rd;
+      `CSR_MISA:      csr_rdata = 32'h4000_0100; // RV32, I (read-only)
       `CSR_MIE:       csr_rdata = mie;
       `CSR_MTVEC:     csr_rdata = mtvec;
       `CSR_MSCRATCH:  csr_rdata = mscratch;

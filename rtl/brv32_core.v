@@ -83,7 +83,8 @@ module brv32_core (
 
   // ── CSR ──────────────────────────────────────────────────────────────────
   wire [31:0] csr_rdata, mtvec_out, mepc_out;
-  wire        irq_pending;
+  wire        irq_pending, csr_addr_ok, csr_addr_ro;
+  wire [31:0] irq_cause;
   reg         trap_enter;
   reg  [31:0] trap_cause, trap_val;
   wire        mret_sig = (instr == 32'h3020_0073);
@@ -99,8 +100,15 @@ module brv32_core (
     .mtvec_out(mtvec_out),   .mepc_out(mepc_out),
     .mret(mret_sig),
     .ext_irq(ext_irq),       .timer_irq(timer_irq),
-    .instr_retired(1'b1),    .irq_pending(irq_pending)
+    .instr_retired(1'b1),    .irq_pending(irq_pending),
+    .irq_cause(irq_cause),
+    .csr_addr_ok(csr_addr_ok), .csr_addr_ro(csr_addr_ro)
   );
+
+  // A CSR access is illegal for an unimplemented address, or for a write to a
+  // read-only one. CSRRS/CSRRC (and the immediate forms) with rs1/zimm = 0 only read.
+  wire csr_writes  = (funct3[1:0] == 2'b01) || (rs1_addr != 5'd0);
+  wire csr_illegal = csr_en_dec & (~csr_addr_ok | (csr_writes & csr_addr_ro));
 
   // ── Branch Logic ─────────────────────────────────────────────────────────
   reg branch_taken;
@@ -119,17 +127,31 @@ module brv32_core (
     end
   end
 
+  // ── Misalignment (IALIGN = 32, no C extension) ───────────────────────────
+  wire [31:0] jump_target  = jalr_dec ? (alu_result & 32'hFFFF_FFFE) : (pc + imm);
+  wire        fetch_misal  = (jal_dec | jalr_dec | branch_taken) & jump_target[1];
+  wire        load_misal   = mem_rd_en_dec & ((mem_width_dec == `MEM_WORD && alu_result[1:0] != 2'b00) ||
+                                              (mem_width_dec == `MEM_HALF && alu_result[0]));
+  wire        store_misal  = mem_wr_en_dec & ((mem_width_dec == `MEM_WORD && alu_result[1:0] != 2'b00) ||
+                                              (mem_width_dec == `MEM_HALF && alu_result[0]));
+
   // ── Trap Logic ───────────────────────────────────────────────────────────
   always @(*) begin
     trap_enter = 1'b0; trap_cause = 32'b0; trap_val = 32'b0;
-    if (illegal_instr) begin
+    if (illegal_instr | csr_illegal) begin
       trap_enter = 1'b1; trap_cause = 32'd2; trap_val = instr;
     end else if (ecall_dec) begin
       trap_enter = 1'b1; trap_cause = 32'd11;
     end else if (ebreak_dec) begin
       trap_enter = 1'b1; trap_cause = 32'd3;
+    end else if (fetch_misal) begin
+      trap_enter = 1'b1; trap_cause = 32'd0; trap_val = jump_target;
+    end else if (load_misal) begin
+      trap_enter = 1'b1; trap_cause = 32'd4; trap_val = alu_result;
+    end else if (store_misal) begin
+      trap_enter = 1'b1; trap_cause = 32'd6; trap_val = alu_result;
     end else if (irq_pending) begin
-      trap_enter = 1'b1; trap_cause = {1'b1, 31'd11};
+      trap_enter = 1'b1; trap_cause = irq_cause;
     end
   end
 
@@ -156,9 +178,7 @@ module brv32_core (
   always @(*) begin
     if      (trap_enter)   pc_next = mtvec_out;
     else if (mret_sig)     pc_next = mepc_out;
-    else if (jal_dec)      pc_next = pc + imm;
-    else if (jalr_dec)     pc_next = alu_result & 32'hFFFF_FFFE;
-    else if (branch_taken) pc_next = pc + imm;
+    else if (jal_dec | jalr_dec | branch_taken) pc_next = jump_target;
     else                   pc_next = pc + 32'd4;
   end
 endmodule
