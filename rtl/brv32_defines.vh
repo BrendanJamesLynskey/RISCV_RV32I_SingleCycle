@@ -36,6 +36,7 @@
 
 // ── CSR Addresses ────────────────────────────────────────────────────────────
 `define CSR_MSTATUS   12'h300
+`define CSR_MISA      12'h301
 `define CSR_MIE       12'h304
 `define CSR_MTVEC     12'h305
 `define CSR_MSCRATCH  12'h340

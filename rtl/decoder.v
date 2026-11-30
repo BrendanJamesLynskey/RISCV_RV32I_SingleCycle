@@ -73,7 +73,10 @@ module decoder (
       `OP_LUI:    begin lui = 1'b1; reg_wr_en = 1'b1; end
       `OP_AUIPC:  begin auipc = 1'b1; reg_wr_en = 1'b1; end
       `OP_JAL:    begin jal = 1'b1; reg_wr_en = 1'b1; end
-      `OP_JALR:   begin jalr = 1'b1; reg_wr_en = 1'b1; alu_src = 1'b1; end
+      `OP_JALR:   begin
+        jalr = 1'b1; reg_wr_en = 1'b1; alu_src = 1'b1;
+        if (funct3 != 3'b000) illegal_instr = 1'b1;
+      end
 
       `OP_BRANCH: begin
         branch = 1'b1;
@@ -91,12 +94,15 @@ module decoder (
         alu_src      = 1'b1;
         mem_width    = funct3[1:0];
         mem_sign_ext = ~funct3[2];
+        // RV32I loads: LB, LH, LW, LBU, LHU (funct3 3, 6, 7 are reserved)
+        if (funct3 == 3'b011 || funct3[2:1] == 2'b11) illegal_instr = 1'b1;
       end
 
       `OP_STORE: begin
         mem_wr_en = 1'b1;
         alu_src   = 1'b1;
         mem_width = funct3[1:0];
+        if (funct3 > 3'b010) illegal_instr = 1'b1; // only SB, SH, SW
       end
 
       `OP_IMM: begin
@@ -112,6 +118,10 @@ module decoder (
           3'b110: alu_op = `ALU_OR;
           3'b111: alu_op = `ALU_AND;
         endcase
+        // shift-immediate funct7: 0000000 (SLLI, SRLI) or 0100000 (SRAI only)
+        if (funct3 == 3'b001 && funct7 != 7'b0000000) illegal_instr = 1'b1;
+        if (funct3 == 3'b101 && funct7 != 7'b0000000 && funct7 != 7'b0100000)
+          illegal_instr = 1'b1;
       end
 
       `OP_REG: begin
@@ -126,6 +136,10 @@ module decoder (
           3'b110: alu_op = `ALU_OR;
           3'b111: alu_op = `ALU_AND;
         endcase
+        // funct7: 0000000, or 0100000 for SUB and SRA only
+        if (funct7 != 7'b0000000 &&
+            !(funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101)))
+          illegal_instr = 1'b1;
       end
 
       `OP_SYSTEM: begin
@@ -133,8 +147,11 @@ module decoder (
           case (instr[31:20])
             12'h000: ecall  = 1'b1;
             12'h001: ebreak = 1'b1;
+            12'h302: ;   // MRET: handled in the core (mret_sig)
             default: illegal_instr = 1'b1;
           endcase
+        end else if (funct3 == 3'b100) begin
+          illegal_instr = 1'b1;   // reserved
         end else begin
           csr_en    = 1'b1;
           reg_wr_en = 1'b1;
